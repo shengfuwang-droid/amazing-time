@@ -7,9 +7,9 @@
     const db = require('./flights-db.js');
     module.exports = factory(db);
   } else {
-    root.CircadianEngine = factory(root);
+    root.CircadianEngine = factory(root.FlightsDB || root);
   }
-})(typeof self !== 'undefined' ? self : this, function (db) {
+})(typeof globalThis !== 'undefined' ? globalThis : (typeof self !== 'undefined' ? self : this), function (db) {
   const {
     AIRPORTS,
     normalizeFlightCode,
@@ -708,7 +708,8 @@
       flight: {
         code: flightInfo.flight,
         airline: flightInfo.airline,
-        matchedCatalog: flightInfo.matchedCatalog,
+        matchedCatalog: Boolean(flightInfo.matchedCatalog),
+        liveRouteFetched: Boolean(flightInfo.liveRouteFetched),
         usedFallbackRoute: Boolean(flightInfo.usedFallbackRoute),
         origin: {
           ...origin,

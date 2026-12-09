@@ -1,4 +1,4 @@
-// Amazing Time — Interactive UI Controller, Canvas Tmin Visualizer, Markdown & ICS Exporter
+// Amazing Time — Interactive UI Controller, Live Flight Route Lookup, Tmin Visualizer, PDF/Markdown/ICS Exporters
 
 (function () {
   const state = {
@@ -7,6 +7,7 @@
     chronotype: 'Normal',
     useMelatonin: true,
     phaseFilter: 'ALL',
+    lookupStatus: 'MATCHED', // 'MATCHED' | 'FETCHING' | 'LIVE_FETCHED' | 'UNLISTED' | 'CUSTOM'
     customDrawerOpen: false,
     customEnabled: false,
     customAirline: 'Singapore Airlines',
@@ -16,6 +17,9 @@
     customDurationMin: 1070,
     lastSchedule: null
   };
+
+  let liveFetchTimer = null;
+  let activeLookupToken = 0;
 
   function el(id) {
     return document.getElementById(id);
@@ -64,7 +68,7 @@
         .map(f => {
           const o = AIRPORTS[f.origin];
           const d = AIRPORTS[f.dest];
-          return `<option value="${f.flight}">${f.airline} · ${f.origin} (${o ? o.city : ''}) → ${f.dest} (${d ? d.city : ''})</option>`;
+          return `<option value="${escapeHtml(f.flight)}">${escapeHtml(f.airline)} · ${escapeHtml(f.origin)} (${o ? escapeHtml(o.city) : ''}) → ${escapeHtml(f.dest)} (${d ? escapeHtml(d.city) : ''})</option>`;
         })
         .join('');
       datalist.innerHTML = items;
@@ -72,7 +76,7 @@
 
     const sortedAirports = Object.values(AIRPORTS).sort((a, b) => a.code.localeCompare(b.code));
     const optsHtml = sortedAirports
-      .map(a => `<option value="${a.code}">${a.code} — ${escapeHtml(a.city)} (${escapeHtml(a.country)})</option>`)
+      .map(a => `<option value="${escapeHtml(a.code)}">${escapeHtml(a.code)} — ${escapeHtml(a.city)}${a.country ? ` (${escapeHtml(a.country)})` : ''}</option>`)
       .join('');
 
     const origSel = el('custom-origin-select');
@@ -80,47 +84,73 @@
     if (origSel && destSel) {
       origSel.innerHTML = optsHtml;
       destSel.innerHTML = optsHtml;
-      origSel.value = state.customOrigin;
-      destSel.value = state.customDest;
+      if (AIRPORTS[state.customOrigin]) origSel.value = state.customOrigin;
+      if (AIRPORTS[state.customDest]) destSel.value = state.customDest;
     }
   }
 
-  function syncCustomFieldsFromCatalog(code) {
-    const hit = lookupFlightInCatalog(code);
-    if (hit) {
-      state.customAirline = hit.airline;
-      state.customOrigin = hit.origin;
-      state.customDest = hit.dest;
-      state.customDepTime = hit.depTime;
-      state.customDurationMin = hit.durationMin;
-      updateCustomInputsDom();
-    } else if (code) {
-      state.customAirline = inferAirlineFromCode(code);
-      updateCustomInputsDom();
-    }
+  function syncCustomFieldsFromEntry(hit) {
+    if (!hit) return;
+    state.customAirline = hit.airline;
+    state.customOrigin = hit.origin;
+    state.customDest = hit.dest;
+    state.customDepTime = hit.depTime;
+    state.customDurationMin = hit.durationMin;
+    updateCustomInputsDom();
   }
 
   function updateCustomInputsDom() {
     if (el('custom-airline-input')) el('custom-airline-input').value = state.customAirline;
-    if (el('custom-origin-select')) el('custom-origin-select').value = state.customOrigin;
-    if (el('custom-dest-select')) el('custom-dest-select').value = state.customDest;
+    if (el('custom-origin-select') && AIRPORTS[state.customOrigin]) el('custom-origin-select').value = state.customOrigin;
+    if (el('custom-dest-select') && AIRPORTS[state.customDest]) el('custom-dest-select').value = state.customDest;
     if (el('custom-deptime-input')) el('custom-deptime-input').value = state.customDepTime;
     if (el('custom-dur-hrs')) el('custom-dur-hrs').value = Math.floor(state.customDurationMin / 60);
     if (el('custom-dur-mins')) el('custom-dur-mins').value = state.customDurationMin % 60;
   }
 
-  function computeAndRender() {
-    const normCode = normalizeFlightCode(state.flightNumber) || 'SQ22';
-    const normBadge = el('normalized-flight-badge');
-    if (normBadge) normBadge.textContent = normCode;
+  async function triggerLiveFlightLookup(normCode) {
+    const token = ++activeLookupToken;
+    state.lookupStatus = 'FETCHING';
+    updateStatusBannerOnly(normCode);
 
-    const catalogHit = lookupFlightInCatalog(normCode);
-    if (!catalogHit && !state.customEnabled) {
-      // Automatically open & enable custom route drawer so unknown flight numbers are immediately editable
+    const liveEntry = typeof fetchLiveFlightRoute === 'function'
+      ? await fetchLiveFlightRoute(normCode)
+      : null;
+
+    if (token !== activeLookupToken) return;
+
+    if (liveEntry) {
+      populateAirportsAndFlights();
+      state.customEnabled = false;
+      state.lookupStatus = liveEntry.matchedCatalog ? 'MATCHED' : 'LIVE_FETCHED';
+      syncCustomFieldsFromEntry(liveEntry);
+      computeAndRender();
+    } else {
+      state.lookupStatus = 'UNLISTED';
       state.customDrawerOpen = true;
       state.customEnabled = true;
       state.customAirline = inferAirlineFromCode(normCode);
       updateCustomInputsDom();
+      computeAndRender();
+    }
+  }
+
+  function updateStatusBannerOnly(normCode) {
+    const normBadge = el('normalized-flight-badge');
+    if (normBadge) {
+      normBadge.textContent = state.lookupStatus === 'FETCHING' ? `${normCode} · Fetching…` : normCode;
+    }
+    const statusNode = el('assumptions-status');
+    if (statusNode && state.lookupStatus === 'FETCHING') {
+      statusNode.textContent = `Fetching live flight route & airport timezones for ${normCode}…`;
+    }
+  }
+
+  function computeAndRender() {
+    const normCode = normalizeFlightCode(state.flightNumber) || 'SQ22';
+    const normBadge = el('normalized-flight-badge');
+    if (normBadge) {
+      normBadge.textContent = state.lookupStatus === 'FETCHING' ? `${normCode} · Fetching…` : normCode;
     }
 
     const drawerEl = el('custom-route-drawer');
@@ -136,12 +166,10 @@
     const customCheck = el('custom-override-checkbox');
     if (customCheck) customCheck.checked = state.customEnabled;
 
-    // Highlight active preset chip
     document.querySelectorAll('.preset-chip').forEach(btn => {
       btn.classList.toggle('active', btn.dataset.flight === normCode && !state.customEnabled);
     });
 
-    // Highlight segmented controls
     document.querySelectorAll('[data-chrono]').forEach(btn => {
       btn.classList.toggle('active', btn.dataset.chrono === state.chronotype);
     });
@@ -154,7 +182,7 @@
     });
 
     const schedule = CircadianEngine.generateSchedule({
-      flightNumber: state.flightNumber,
+      flightNumber: normCode,
       departureDate: state.departureDate,
       chronotype: state.chronotype,
       useMelatonin: state.useMelatonin,
@@ -178,13 +206,22 @@
   function renderAssumptionsBar(s) {
     const node = el('assumptions-status');
     if (!node) return;
-    const sourceNote = s.flight.matchedCatalog
-      ? `Matched verified schedule for ${s.flight.code} (${s.flight.airline}).`
-      : `Using custom route parameters for ${s.flight.code} (${s.flight.origin.code} → ${s.flight.dest.code}).`;
+
+    let sourceNote;
+    if (state.lookupStatus === 'UNLISTED' && state.customEnabled) {
+      sourceNote = `Flight ${s.flight.code} not found in live directory — select Origin, Destination & Departure Time above.`;
+    } else if (state.customEnabled) {
+      sourceNote = `Using custom route override for ${s.flight.code} (${s.flight.origin.code} → ${s.flight.dest.code}).`;
+    } else if (s.flight.liveRouteFetched) {
+      sourceNote = `Live route fetched for ${s.flight.code} (${s.flight.airline}: ${s.flight.origin.code} → ${s.flight.dest.code}, est. ${s.flight.durationFormatted}). Tap "Customize Route" to adjust exact departure clock time.`;
+    } else {
+      sourceNote = `Matched verified schedule for ${s.flight.code} (${s.flight.airline}: ${s.flight.origin.code} → ${s.flight.dest.code}).`;
+    }
+
     const melNote = s.inputs.useMelatonin
-      ? 'Microdose Melatonin (0.3mg–0.5mg): Active'
-      : 'Melatonin Advice: Disabled & Omitted';
-    node.textContent = `${sourceNote} Active Baseline: ${s.chrono.label} (wake ~${s.chrono.summaryWake}) · ${melNote}.`;
+      ? ' · Microdose Melatonin (0.3mg–0.5mg): Active.'
+      : '.';
+    node.textContent = `${sourceNote} Baseline: ${s.chrono.label} (wake ~${s.chrono.summaryWake})${melNote}`;
   }
 
   function renderOverview(s) {
@@ -259,7 +296,6 @@
         ['Caffeine', 'caffeine', iv.vectors.caffeine],
         ['Diet', 'diet', iv.vectors.diet]
       ];
-      // Strictly omit Melatonin vector completely when useMelatonin is false!
       if (s.inputs.useMelatonin && iv.vectors.melatonin) {
         vectorEntries.push(['Melatonin', 'melatonin', iv.vectors.melatonin]);
       }
@@ -310,7 +346,6 @@
     el('timeline-rows-mount').innerHTML = rowsHtml;
   }
 
-  // Visualizes 7-day Core Body Temperature Minimum (Tmin) convergence onto Destination Target Tmin
   function drawTminChart(s) {
     const canvas = el('tmin-canvas');
     if (!canvas) return;
@@ -340,7 +375,6 @@
     const pts = s.tminTrajectory;
     const targetHr = s.chrono.tminHour;
 
-    // Unwrap hours smoothly relative to targetHr so cross-midnight shifts plot as a smooth curve
     const unwrapped = new Array(pts.length);
     unwrapped[pts.length - 1] = targetHr;
     for (let i = pts.length - 2; i >= 0; i--) {
@@ -357,7 +391,6 @@
     const xOf = i => padL + (i / (pts.length - 1)) * plotW;
     const yOf = val => padT + ((maxY - val) / spanY) * plotH;
 
-    // Grid & Target Tmin dashed line
     ctx.strokeStyle = borderCol;
     ctx.lineWidth = 1;
     ctx.beginPath();
@@ -382,7 +415,6 @@
     ctx.textAlign = 'right';
     ctx.fillText(`Target ${pts[6].targetDestTminClock}`, padL + plotW, Math.max(12, targetY - 5));
 
-    // Plot Tmin trajectory curve
     ctx.strokeStyle = amberCol;
     ctx.lineWidth = 2.25;
     ctx.beginPath();
@@ -394,7 +426,6 @@
     });
     ctx.stroke();
 
-    // Points & X-axis labels
     pts.forEach((pt, i) => {
       const x = xOf(i);
       const y = yOf(unwrapped[i]);
@@ -410,7 +441,6 @@
       ctx.fillText(pt.label, x, padT + plotH + 17);
     });
 
-    // Y-axis tick labels
     [minY + 1, (minY + maxY) / 2, maxY - 1].forEach(v => {
       const normH = ((Math.round(v) % 24) + 24) % 24;
       const suffix = normH >= 12 ? 'pm' : 'am';
@@ -523,17 +553,54 @@
     URL.revokeObjectURL(url);
   }
 
+  function handleFlightInputUpdate(rawValue, immediateFetch) {
+    state.flightNumber = rawValue;
+    const norm = normalizeFlightCode(rawValue);
+    if (liveFetchTimer) {
+      clearTimeout(liveFetchTimer);
+      liveFetchTimer = null;
+    }
+
+    if (!norm) {
+      const normBadge = el('normalized-flight-badge');
+      if (normBadge) normBadge.textContent = '—';
+      return;
+    }
+
+    const hit = lookupFlightInCatalog(norm);
+    if (hit) {
+      activeLookupToken++;
+      state.customEnabled = false;
+      state.lookupStatus = hit.liveRouteFetched ? 'LIVE_FETCHED' : 'MATCHED';
+      syncCustomFieldsFromEntry(hit);
+      computeAndRender();
+      return;
+    }
+
+    // Check if norm looks like a complete flight code (e.g. BA27, SQ634, JX840)
+    if (/^[A-Z0-9]{2,3}\d{1,4}[A-Z]?$/.test(norm)) {
+      state.lookupStatus = 'FETCHING';
+      updateStatusBannerOnly(norm);
+      if (immediateFetch) {
+        triggerLiveFlightLookup(norm);
+      } else {
+        liveFetchTimer = setTimeout(() => triggerLiveFlightLookup(norm), 340);
+      }
+    } else {
+      // Partial input while user is still typing (e.g. "B", "BR"): update badge without breaking current schedule
+      const normBadge = el('normalized-flight-badge');
+      if (normBadge) normBadge.textContent = norm;
+    }
+  }
+
   function bindEvents() {
     const flightIn = el('flight-number-input');
     if (flightIn) {
       flightIn.addEventListener('input', e => {
-        state.flightNumber = e.target.value;
-        const norm = normalizeFlightCode(state.flightNumber);
-        if (lookupFlightInCatalog(norm)) {
-          state.customEnabled = false;
-          syncCustomFieldsFromCatalog(norm);
-        }
-        computeAndRender();
+        handleFlightInputUpdate(e.target.value, false);
+      });
+      flightIn.addEventListener('change', e => {
+        handleFlightInputUpdate(e.target.value, true);
       });
     }
 
@@ -549,10 +616,13 @@
 
     document.querySelectorAll('.preset-chip').forEach(btn => {
       btn.addEventListener('click', () => {
+        activeLookupToken++;
+        if (liveFetchTimer) clearTimeout(liveFetchTimer);
         state.flightNumber = btn.dataset.flight;
         state.customEnabled = false;
+        state.lookupStatus = 'MATCHED';
         if (flightIn) flightIn.value = state.flightNumber;
-        syncCustomFieldsFromCatalog(state.flightNumber);
+        syncCustomFieldsFromEntry(lookupFlightInCatalog(state.flightNumber));
         computeAndRender();
       });
     });
@@ -590,6 +660,7 @@
     if (customCheck) {
       customCheck.addEventListener('change', e => {
         state.customEnabled = e.target.checked;
+        state.lookupStatus = state.customEnabled ? 'CUSTOM' : 'MATCHED';
         computeAndRender();
       });
     }
@@ -599,6 +670,7 @@
       if (!node) return;
       node.addEventListener('input', () => {
         state.customEnabled = true;
+        state.lookupStatus = 'CUSTOM';
         state.customAirline = el('custom-airline-input').value || 'Custom Carrier';
         state.customOrigin = el('custom-origin-select').value;
         state.customDest = el('custom-dest-select').value;
@@ -612,11 +684,23 @@
 
     const form = el('planner-form');
     if (form) {
-      form.addEventListener('submit', e => {
+      form.addEventListener('submit', async e => {
         e.preventDefault();
-        state.flightNumber = normalizeFlightCode(state.flightNumber) || 'SQ22';
-        if (flightIn) flightIn.value = state.flightNumber;
-        computeAndRender();
+        const norm = normalizeFlightCode(state.flightNumber) || 'SQ22';
+        state.flightNumber = norm;
+        if (flightIn) flightIn.value = norm;
+        if (state.customEnabled) {
+          computeAndRender();
+          return;
+        }
+        const hit = lookupFlightInCatalog(norm);
+        if (hit) {
+          state.lookupStatus = hit.liveRouteFetched ? 'LIVE_FETCHED' : 'MATCHED';
+          syncCustomFieldsFromEntry(hit);
+          computeAndRender();
+        } else {
+          await triggerLiveFlightLookup(norm);
+        }
       });
     }
 
@@ -675,11 +759,13 @@
 
   document.addEventListener('DOMContentLoaded', () => {
     populateAirportsAndFlights();
-    syncCustomFieldsFromCatalog(state.flightNumber);
+    syncCustomFieldsFromEntry(lookupFlightInCatalog(state.flightNumber));
     bindEvents();
     computeAndRender();
     if ('serviceWorker' in navigator && /^https?:$/i.test(window.location.protocol)) {
-      navigator.serviceWorker.register('./sw.js').catch(() => {});
+      navigator.serviceWorker.register('./sw.js').then(reg => {
+        reg.update().catch(() => {});
+      }).catch(() => {});
     }
   });
 })();
