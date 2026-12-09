@@ -1,0 +1,236 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>Amazing Time — Clinical Circadian Jet Lag Adaptation Planner</title>
+  <meta name="description" content="Personalized 7-day flight-tracking circadian jet lag adaptation schedule grounded in clinical circadian medicine (Czeisler, Eastman, Burgess, and Sack)." />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="apple-mobile-web-app-title" content="Amazing Time" />
+  <meta name="theme-color" content="#F7F6F2" media="(prefers-color-scheme: light)" />
+  <meta name="theme-color" content="#10151A" media="(prefers-color-scheme: dark)" />
+  <link rel="apple-touch-icon" sizes="180x180" href="./icons/apple-touch-icon.png" />
+  <link rel="icon" type="image/png" sizes="32x32" href="./icons/favicon-32.png" />
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Google+Sans:wght@400..700&family=Google+Sans+Code:wght@400..700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <header class="top-bar">
+      <div>
+        <h1 class="brand-title">Amazing Time</h1>
+        <p class="brand-subtitle">Clinical Circadian Biologist &amp; Flight-Tracking Jet Lag Adaptation Protocol (Czeisler · Eastman · Burgess · Sack)</p>
+      </div>
+      <div class="top-actions">
+        <button type="button" id="export-pdf-btn" class="btn-primary" style="padding: 8px 14px; font-size: 0.82rem;">Export PDF</button>
+        <button type="button" id="copy-markdown-btn" class="btn-ghost">Copy Markdown</button>
+        <button type="button" id="export-ics-btn" class="btn-ghost">Export .ICS Calendar</button>
+        <button type="button" id="print-protocol-btn" class="btn-ghost">Print</button>
+        <button type="button" id="theme-toggle-btn" class="btn-ghost">Night Cabin Theme</button>
+      </div>
+    </header>
+
+    <section class="control-panel" aria-label="Flight and Circadian Parameters">
+      <div class="preset-strip">
+        <span class="preset-label">Sample Flights:</span>
+        <button type="button" class="preset-chip active" data-flight="SQ22" id="preset-sq22">SQ22 (SIN → EWR)</button>
+        <button type="button" class="preset-chip" data-flight="BA178" id="preset-ba178">BA178 (JFK → LHR)</button>
+        <button type="button" class="preset-chip" data-flight="JL5" id="preset-jl5">JL5 (JFK → HND)</button>
+        <button type="button" class="preset-chip" data-flight="BR11" id="preset-br11">BR11 (LAX → TPE)</button>
+        <button type="button" class="preset-chip" data-flight="QF11" id="preset-qf11">QF11 (SYD → LAX)</button>
+        <button type="button" class="preset-chip" data-flight="EK201" id="preset-ek201">EK201 (DXB → JFK)</button>
+      </div>
+
+      <form id="planner-form" class="form-grid">
+        <div class="field-group">
+          <label class="field-label" for="flight-number-input">
+            <span>1. Flight Number</span>
+            <span id="normalized-flight-badge" class="norm-badge">SQ22</span>
+          </label>
+          <input
+            type="text"
+            id="flight-number-input"
+            list="flight-catalog-list"
+            class="input-control input-mono"
+            value="SQ22"
+            placeholder="e.g. sq 22, BA178, BR11"
+            autocomplete="off"
+          />
+          <datalist id="flight-catalog-list"></datalist>
+        </div>
+
+        <div class="field-group">
+          <label class="field-label" for="departure-date-input">
+            <span>2. Departure Date</span>
+          </label>
+          <input
+            type="date"
+            id="departure-date-input"
+            class="input-control"
+            value="2026-10-25"
+          />
+        </div>
+
+        <div class="field-group">
+          <span class="field-label">3. Baseline Chronotype</span>
+          <div class="segmented-group" role="group" aria-label="Baseline Chronotype">
+            <button type="button" class="seg-btn" id="chrono-early" data-chrono="Early Riser" title="Typical wake ~5:30 am">Early (~5:30a)</button>
+            <button type="button" class="seg-btn active" id="chrono-normal" data-chrono="Normal" title="Typical wake ~7 am">Normal (~7a)</button>
+            <button type="button" class="seg-btn" id="chrono-owl" data-chrono="Night Owl" title="Typical wake ~9 am">Night Owl (~9a)</button>
+          </div>
+        </div>
+
+        <div class="field-group">
+          <span class="field-label">4. Melatonin Advice?</span>
+          <div class="segmented-group two-col" role="group" aria-label="Use Melatonin Advice">
+            <button type="button" class="seg-btn active" id="melatonin-yes" data-melatonin="YES">YES (0.3–0.5mg)</button>
+            <button type="button" class="seg-btn" id="melatonin-no" data-melatonin="NO">NO (Omit)</button>
+          </div>
+        </div>
+
+        <div class="field-group">
+          <button type="submit" id="generate-schedule-btn" class="btn-primary">Sync Protocol</button>
+        </div>
+      </form>
+
+      <div id="custom-route-drawer" class="custom-route-drawer" style="display: none;">
+        <label style="font-size: 0.82rem; font-weight: 600; display: inline-flex; align-items: center; gap: 8px; cursor: pointer;">
+          <input type="checkbox" id="custom-override-checkbox" />
+          Use Custom Route / Override Scheduled Flight Times (supports any global airline or charter)
+        </label>
+        <div class="custom-route-grid">
+          <div class="field-group">
+            <label class="field-label" for="custom-airline-input">Airline / Carrier</label>
+            <input type="text" id="custom-airline-input" class="input-control" value="Singapore Airlines" />
+          </div>
+          <div class="field-group">
+            <label class="field-label" for="custom-origin-select">Origin Airport (IATA)</label>
+            <select id="custom-origin-select" class="select-control"></select>
+          </div>
+          <div class="field-group">
+            <label class="field-label" for="custom-dest-select">Destination Airport (IATA)</label>
+            <select id="custom-dest-select" class="select-control"></select>
+          </div>
+          <div class="field-group">
+            <label class="field-label" for="custom-deptime-input">Local Departure Time</label>
+            <input type="time" id="custom-deptime-input" class="input-control" value="00:40" />
+          </div>
+          <div class="field-group">
+            <span class="field-label">Flight Duration (Hrs / Min)</span>
+            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 6px;">
+              <input type="number" id="custom-dur-hrs" class="input-control" min="1" max="24" value="17" aria-label="Duration hours" />
+              <input type="number" id="custom-dur-mins" class="input-control" min="0" max="55" step="5" value="50" aria-label="Duration minutes" />
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="assumptions-bar">
+        <span id="assumptions-status"></span>
+        <button type="button" id="toggle-custom-route-btn" class="btn-ghost" style="padding: 4px 10px; font-size: 0.76rem;">
+          Customize Route / Override Flight Times
+        </button>
+      </div>
+    </section>
+
+    <main>
+      <div class="section-heading">
+        <h2>Section A: Flight &amp; Shift Overview</h2>
+        <span class="section-tag">DST-Aware Telemetry &amp; Phase Response Strategy</span>
+      </div>
+
+      <section class="overview-card" aria-label="Flight and Circadian Shift Overview">
+        <div class="route-telemetry">
+          <div class="airport-endpoint orig">
+            <div id="ov-orig-iata" class="iata-large">SIN</div>
+            <div id="ov-orig-city" class="city-line">Singapore</div>
+            <div id="ov-orig-tz" class="tz-meta">Singapore Standard Time (GMT+8)</div>
+            <div id="ov-orig-time" class="endpoint-time">Departs Oct 25, 2026, 12:40 am</div>
+          </div>
+
+          <div class="flight-bridge">
+            <span id="ov-carrier-pill" class="carrier-pill">SQ22 · Singapore Airlines</span>
+            <div class="flight-track-line"></div>
+            <div id="ov-duration" class="duration-readout">17h 50m (17.8 hrs)</div>
+          </div>
+
+          <div class="airport-endpoint dest">
+            <div id="ov-dest-iata" class="iata-large">EWR</div>
+            <div id="ov-dest-city" class="city-line">Newark / New York</div>
+            <div id="ov-dest-tz" class="tz-meta">Eastern Daylight Time (GMT-4)</div>
+            <div id="ov-dest-time" class="endpoint-time">Arrives Oct 25, 2026, 6:30 am</div>
+          </div>
+        </div>
+
+        <div class="metrics-row">
+          <div class="metric-item">
+            <span class="metric-kicker">Optimal Shifting Direction</span>
+            <span id="metric-shift-dir" class="metric-value">-12h Westward Delay</span>
+          </div>
+          <div class="metric-item">
+            <span class="metric-kicker">Timezones Crossed</span>
+            <span id="metric-zones" class="metric-value">12h Net</span>
+          </div>
+          <div class="metric-item">
+            <span class="metric-kicker">Shift Difficulty</span>
+            <span id="metric-difficulty" class="metric-value">Severe</span>
+          </div>
+          <div class="metric-item">
+            <span class="metric-kicker">Core Body Temp Min (Tmin)</span>
+            <span id="metric-tmin" class="metric-value">~5 am SIN → ~5 am EWR</span>
+          </div>
+        </div>
+
+        <div class="strategy-grid">
+          <div class="strategy-box">
+            <h3>Scientific Strategy Summary</h3>
+            <p id="ov-strategy-text"></p>
+            <div id="ov-guardrails" class="guardrail-badges"></div>
+          </div>
+
+          <div class="chart-panel">
+            <div class="chart-caption">
+              <span>7-Day Tmin Convergence (Destination Clock)</span>
+              <span>Day -2 → Day 4</span>
+            </div>
+            <canvas id="tmin-canvas" style="width: 100%; display: block;"></canvas>
+          </div>
+        </div>
+      </section>
+
+      <div class="section-heading">
+        <h2>Section B: Dual-Timezone 7-Day Schedule</h2>
+        <span class="section-tag">Synchronized Parallel Circadian Vectors</span>
+      </div>
+
+      <div class="filter-bar">
+        <div class="phase-tabs" role="tablist" aria-label="Filter Schedule Phase">
+          <button type="button" class="phase-tab active" id="tab-all" data-phase-filter="ALL">All 7 Days</button>
+          <button type="button" class="phase-tab" id="tab-pretrip" data-phase-filter="Pre-Trip">Pre-Trip (Days -2 &amp; -1)</button>
+          <button type="button" class="phase-tab" id="tab-inflight" data-phase-filter="In-Flight">✈ In-Flight Cabin Protocol</button>
+          <button type="button" class="phase-tab" id="tab-post" data-phase-filter="Post-Arrival">Post-Arrival (Days 1–4)</button>
+        </div>
+      </div>
+
+      <section class="timeline-container" aria-label="7-Day Dual Timezone Jet Lag Schedule">
+        <div class="timeline-header">
+          <div id="th-home-label" class="col-home">Home Time (SIN · GMT+8)</div>
+          <div class="col-vectors">Parallel Circadian Vectors &amp; Sync Advice</div>
+          <div id="th-dest-label" class="col-dest">Destination Time (EWR · GMT-4)</div>
+        </div>
+        <div id="timeline-rows-mount"></div>
+      </section>
+    </main>
+  </div>
+
+  <script src="./flights-db.js"></script>
+  <script src="./circadian-engine.js"></script>
+  <script src="./pdf-export.js"></script>
+  <script src="./app.js"></script>
+</body>
+</html>
